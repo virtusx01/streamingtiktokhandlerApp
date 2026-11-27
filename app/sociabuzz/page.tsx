@@ -14,6 +14,8 @@ type AlertConfig = {
   useCustomSound: boolean;
   customSoundUrl: string;
   mediaShareSoundUrl: string;
+  mediaShareTTS: boolean;
+  mediaShareSequence: MediaShareSequenceStep[];
   defaultMediaUrl: string;
   customMediaWidth: number;
   customMediaHeight: number;
@@ -23,6 +25,15 @@ type AlertConfig = {
   ttsRate: number;
   ttsPitch: number;
   webhookTokenConfigured: boolean;
+};
+
+type MediaShareSequenceStep = 'sound' | 'tts' | 'media';
+
+const DEFAULT_MEDIA_SHARE_SEQUENCE: MediaShareSequenceStep[] = ['media', 'sound', 'tts'];
+const MEDIA_SHARE_SEQUENCE_LABELS: Record<MediaShareSequenceStep, string> = {
+  sound: 'Suara notifikasi',
+  tts: 'TTS donasi',
+  media: 'MediaShare',
 };
 
 type ResponsiveVoiceOption = {
@@ -259,6 +270,7 @@ function SociaBuzzShareEmbed({
   useEffect(() => {
     if (videoRef.current) {
       if (!overlay.playing) return;
+      videoRef.current.muted = false;
       videoRef.current.play().catch(error => {
         console.error('[SociaBuzz] Shared video autoplay failed:', error);
       });
@@ -360,7 +372,7 @@ function SociaBuzzShareEmbed({
         src={directVideoUrl}
         title="Media yang dibagikan"
         autoPlay={overlay.playing}
-        muted
+        muted={false}
         playsInline
         controls
         style={{ ...style, objectFit: 'contain' }}
@@ -762,21 +774,24 @@ function getMediaShareDurationMs(
   options: SociaBuzzOverlayOptions,
   fallbackMs: number,
 ): number | null {
-  const match = /^\s*([A-Z]{3})?\s*([0-9][0-9.,\s]*)/i.exec(amountText);
+  const match = /^\s*((?:[A-Z]{3}|RP\.?)\s*)?([0-9][0-9.,\s]*)/i.exec(amountText);
   if (!match) return fallbackMs;
 
-  const currency = (match[1] || '').toUpperCase();
+  const currency = (match[1] || '').trim().replace(/\.$/, '').toUpperCase();
   let numeric = match[2].replace(/\s/g, '');
   const hasIdrCurrency = currency === 'IDR';
-  const lastSeparator = Math.max(numeric.lastIndexOf('.'), numeric.lastIndexOf(','));
+  const lastDot = numeric.lastIndexOf('.');
+  const lastComma = numeric.lastIndexOf(',');
+  const lastSeparator = Math.max(lastDot, lastComma);
   if (lastSeparator >= 0) {
     const decimalDigits = numeric.length - lastSeparator - 1;
     const hasBothSeparators = numeric.includes('.') && numeric.includes(',');
-    if (!hasIdrCurrency && decimalDigits > 0 && decimalDigits <= 2) {
+    const decimalSeparator = hasBothSeparators
+      ? lastDot > lastComma ? '.' : ','
+      : lastComma >= 0 ? ',' : '.';
+    if (decimalDigits > 0 && decimalDigits <= 2 && (!hasIdrCurrency || decimalSeparator === ',')) {
       const decimal = numeric.slice(lastSeparator + 1);
       numeric = `${numeric.slice(0, lastSeparator).replace(/[.,]/g, '')}.${decimal}`;
-    } else if (!hasBothSeparators && !hasIdrCurrency && decimalDigits > 2) {
-      numeric = numeric.replace(/[.,]/g, '');
     } else {
       numeric = numeric.replace(/[.,]/g, '');
     }
@@ -954,6 +969,8 @@ export default function SociabuzzPage() {
     useCustomSound: false,
     customSoundUrl: '',
     mediaShareSoundUrl: '',
+    mediaShareTTS: true,
+    mediaShareSequence: DEFAULT_MEDIA_SHARE_SEQUENCE,
     defaultMediaUrl: '',
     customMediaWidth: 220,
     customMediaHeight: 180,
@@ -969,6 +986,7 @@ export default function SociabuzzPage() {
   const [sharePlayerOverlay, setSharePlayerOverlay] = useState<SharePlayerOverlay | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'alert' | 'mediaShare'>('alert');
   const [webhookToken, setWebhookToken] = useState('');
   const [saving, setSaving] = useState(false);
   const [webhookLogs, setWebhookLogs] = useState<WebhookLog[]>([]);
@@ -1460,7 +1478,7 @@ export default function SociabuzzPage() {
         ? actionHtml.replace(/<[^>]*>/g, '').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').trim()
         : nextAlert.fromText || 'mengirim';
       const speechText = buildSociaBuzzSpeechText(nextAlert.amount, actionText, nextAlert.supporter, nextAlert.message);
-      const playNotification = async () => {
+      const playNotificationSound = async () => {
         const soundUrl = await soundUrlPromise;
         let soundPlayback: Promise<void>;
         if (soundUrl) {
@@ -1509,8 +1527,14 @@ export default function SociabuzzPage() {
         }
 
         await soundPlayback;
+      };
+      const playNotificationTts = async (isMediaShare: boolean) => {
         const shareCandidate = await shareCandidatePromise;
-        if ((shareCandidate && !overlayOptions.mediashareTTS) || !speechText) return;
+        if (
+          (shareCandidate && !overlayOptions.mediashareTTS) ||
+          (isMediaShare && !currentConfig.mediaShareTTS) ||
+          !speechText
+        ) return;
         setAudioStatus('speaking');
         setAudioStatusMessage('Membacakan notifikasi donasi...');
         try {
@@ -1528,21 +1552,10 @@ export default function SociabuzzPage() {
           setAudioStatusMessage('TTS gagal — periksa izin suara browser');
         }
       };
-      const shareMediaVisibleTime = (async () => {
-        if (!overlayOptions.mediashareActive ||
-            (nextAlert.isNsfw === true && !overlayOptions.mediashareNSFW)) return Promise.resolve();
-        const candidate = await shareCandidatePromise;
-        if (!candidate) return;
-
-        const playbackDurationMs = getMediaShareDurationMs(
-          nextAlert.amount,
-          overlayOptions,
-          currentConfig.durationMs,
-        );
-        if (playbackDurationMs === null) {
-          console.warn('[SociaBuzz] Shared media amount is below its configured minimum; skipping player.');
-          return;
-        }
+      const playShareMedia = (
+        candidate: Pick<SociaBuzzShareCandidate, 'shareUrl' | 'startSeconds'>,
+        playbackDurationMs: number,
+      ) => {
         const playerMessage = {
           shareUrl: candidate.shareUrl,
           startSeconds: candidate.startSeconds,
@@ -1592,8 +1605,30 @@ export default function SociabuzzPage() {
             ...playerMessage,
           }, '*');
         });
-      })();
-      await Promise.all([minimumVisibleTime, shareMediaVisibleTime.then(playNotification)]);
+      };
+      const shareCandidate = await shareCandidatePromise;
+      const playbackDurationMs = shareCandidate && overlayOptions.mediashareActive &&
+        !(nextAlert.isNsfw === true && !overlayOptions.mediashareNSFW)
+        ? getMediaShareDurationMs(nextAlert.amount, overlayOptions, currentConfig.durationMs)
+        : null;
+      const isMediaShare = Boolean(shareCandidate && playbackDurationMs !== null);
+      const playbackSequence = async () => {
+        if (!isMediaShare || !shareCandidate || playbackDurationMs === null) {
+          await playNotificationSound();
+          await playNotificationTts(false);
+          return;
+        }
+
+        for (const step of currentConfig.mediaShareSequence) {
+          if (step === 'sound') await playNotificationSound();
+          if (step === 'tts') await playNotificationTts(true);
+          if (step === 'media') await playShareMedia(shareCandidate, playbackDurationMs);
+        }
+      };
+      if (shareCandidate && overlayOptions.mediashareActive && playbackDurationMs === null) {
+        console.warn('[SociaBuzz] Shared media amount is below its configured minimum; skipping player.');
+      }
+      await Promise.all([minimumVisibleTime, playbackSequence()]);
     } catch (queueError) {
       soundFailed = true;
       console.error('[SociaBuzz] Alert playback failed:', queueError);
@@ -2039,6 +2074,26 @@ export default function SociabuzzPage() {
             </header>
 
             <div className="space-y-5">
+              <div className="grid grid-cols-2 gap-2" aria-label="Kategori pengaturan alert">
+                <button
+                  type="button"
+                  aria-pressed={settingsTab === 'alert'}
+                  onClick={() => setSettingsTab('alert')}
+                  className={`rounded-lg border px-4 py-2 text-sm font-semibold ${settingsTab === 'alert' ? 'border-violet-400 bg-violet-500/20 text-violet-100' : 'border-slate-700 bg-slate-900 text-slate-400'}`}
+                >
+                  Alert Biasa
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={settingsTab === 'mediaShare'}
+                  onClick={() => setSettingsTab('mediaShare')}
+                  className={`rounded-lg border px-4 py-2 text-sm font-semibold ${settingsTab === 'mediaShare' ? 'border-violet-400 bg-violet-500/20 text-violet-100' : 'border-slate-700 bg-slate-900 text-slate-400'}`}
+                >
+                  MediaShare
+                </button>
+              </div>
+
+              {settingsTab === 'alert' && <div>
               <div>
                 <label className="mb-2 block text-sm font-semibold">Mode alert</label>
                 <p className="mb-3 text-xs leading-5 text-slate-400">
@@ -2057,11 +2112,13 @@ export default function SociabuzzPage() {
                   ))}
                 </div>
               </div>
+              </div>}
 
               <section className="rounded-xl border border-violet-400/25 bg-violet-950/20 p-4">
-                <h2 className="text-sm font-semibold">Tes alert langsung</h2>
-                <p className="mt-1 text-xs leading-5 text-slate-400">Pilih jenis tes. Pengaturan akan tertutup setelah tes dikirim supaya alert terlihat langsung di halaman /sociabuzz.</p>
+                <h2 className="text-sm font-semibold">Tes {settingsTab === 'alert' ? 'alert biasa' : 'MediaShare'}</h2>
+                <p className="mt-1 text-xs leading-5 text-slate-400">Pengaturan akan tertutup setelah tes dikirim supaya alert terlihat langsung di halaman /sociabuzz.</p>
                 <div className="mt-3 flex flex-wrap gap-2">
+                  {settingsTab === 'alert' && (
                   <button
                     type="button"
                     onClick={() => void testAlert(false)}
@@ -2070,6 +2127,8 @@ export default function SociabuzzPage() {
                   >
                     {testingAlert === 'regular' ? 'Mengirim...' : 'Test Alert Biasa'}
                   </button>
+                  )}
+                  {settingsTab === 'mediaShare' && (
                   <button
                     type="button"
                     onClick={() => void testAlert(true)}
@@ -2078,11 +2137,12 @@ export default function SociabuzzPage() {
                   >
                     {testingAlert === 'mediaShare' ? 'Mengirim...' : 'Test MediaShare'}
                   </button>
+                  )}
                 </div>
                 {testError && <p role="alert" className="mt-3 text-xs text-red-300">{testError}</p>}
               </section>
 
-              {config.mode === 'custom' && (
+              {settingsTab === 'alert' && config.mode === 'custom' && (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -2109,7 +2169,7 @@ export default function SociabuzzPage() {
                       className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 font-mono text-xs leading-5 text-emerald-100 outline-none focus:border-violet-400"
                     />
                     <p className="mt-2 text-xs leading-5 text-slate-400">
-                        Placeholder <code>{'{{amount}}'}</code> menyertakan mata uang jika tersedia, misalnya <code>MYR2.44</code> atau <code>IDR3000</code>. Payload asli tetap tersedia di <code>window.sociabuzz.payload</code>.
+                        Nominal Rupiah ditampilkan dengan titik pemisah ribuan, misalnya <code>Rp. 50.000</code>; angka desimal memakai koma. Placeholder <code>{'{{amount}}'}</code> tetap tersedia dan payload asli ada di <code>window.sociabuzz.payload</code>.
                     </p>
                   </div>
 
@@ -2137,13 +2197,13 @@ export default function SociabuzzPage() {
                       className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 font-mono text-xs leading-5 text-amber-100 outline-none focus:border-violet-400"
                     />
                     <p className="mt-2 text-xs leading-5 text-amber-200/80">
-                      Media share YouTube, TikTok, atau Instagram akan diputar lebih dulu di slot <code>.custom-media</code> sesuai durasi yang tersedia; setelah media selesai, suara notifikasi lalu TTS diputar. Dimensi slot MediaShare otomatis dibuat landscape. Jika tidak ada media share, slot menampilkan URL media default. Posisi dan ukuran slot mengikuti HTML/CSS kustom dan pengaturan ukuran media. Gunakan satu <code>.custom-media</code> di dalam <code>.cyber-alert</code>, sebelum <code>.cyber-card</code>. Placeholder <code>{'{amount}'}</code>, <code>{'{from_text}'}</code>, <code>{'{supporter}'}</code>, dan <code>{'{message}'}</code> maupun format lama dua kurung kurawal tetap didukung. URL payload tersedia di <code>window.sociabuzz.payload</code>. <code>{'{{sound}}'}</code> menjadi URL suara custom jika toggle suara aktif dan file dipilih, atau string kosong jika tidak ada. Saat token ini dipakai, suara diserahkan ke JavaScript agar tidak diputar dua kali. Data <code>window.sociabuzz</code> mencakup <code>amount</code>, <code>supporter</code>, <code>message</code>, <code>shareUrl</code>, <code>overlayOptions</code>, <code>sound</code>, dan <code>payload</code> tanpa field token/kontak. Parameter MediaShare dari query URL dapat mengatur warna, opacity, font, TTS, embed, dan izin konten bertanda NSFW. JavaScript berjalan di iframe sandbox; jalankan hanya kode yang kamu percaya.
+                      Media share YouTube, TikTok, atau Instagram diputar di slot <code>.custom-media</code> dengan durasi sesuai nominal; urutan MediaShare, suara, dan TTS dapat diatur pada tab MediaShare. Dimensi slot MediaShare otomatis dibuat landscape. Jika tidak ada media share, slot menampilkan URL media default. Posisi dan ukuran slot mengikuti HTML/CSS kustom dan pengaturan ukuran media. Gunakan satu <code>.custom-media</code> di dalam <code>.cyber-alert</code>, sebelum <code>.cyber-card</code>. Placeholder <code>{'{amount}'}</code>, <code>{'{from_text}'}</code>, <code>{'{supporter}'}</code>, dan <code>{'{message}'}</code> maupun format lama dua kurung kurawal tetap didukung. URL payload tersedia di <code>window.sociabuzz.payload</code>. <code>{'{{sound}}'}</code> menjadi URL suara custom jika toggle suara aktif dan file dipilih, atau string kosong jika tidak ada. Saat token ini dipakai, suara diserahkan ke JavaScript agar tidak diputar dua kali. Data <code>window.sociabuzz</code> mencakup <code>amount</code>, <code>supporter</code>, <code>message</code>, <code>shareUrl</code>, <code>overlayOptions</code>, <code>sound</code>, dan <code>payload</code> tanpa field token/kontak. Parameter MediaShare dari query URL dapat mengatur warna, opacity, font, TTS, embed, dan izin konten bertanda NSFW. JavaScript berjalan di iframe sandbox; jalankan hanya kode yang kamu percaya.
                     </p>
                   </div>
                 </div>
               )}
 
-              <div>
+              {settingsTab === 'alert' && <div>
                 <label htmlFor="sociabuzz-duration" className="mb-2 block text-sm font-semibold">Durasi alert (detik)</label>
                 <input
                   id="sociabuzz-duration"
@@ -2154,9 +2214,9 @@ export default function SociabuzzPage() {
                   onChange={(event) => setConfig((current) => ({ ...current, durationMs: Number(event.target.value) * 1000 }))}
                   className="w-28 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-violet-400"
                 />
-              </div>
+              </div>}
 
-              <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+              {settingsTab === 'alert' && <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <h2 className="flex items-center gap-2 text-sm font-semibold"><Volume2 size={16} /> Suara donasi</h2>
@@ -2211,12 +2271,12 @@ export default function SociabuzzPage() {
                   <p role="alert" className="mt-2 text-xs text-amber-300">Pilih file suara terlebih dahulu sebelum menyimpan.</p>
                 )}
                 <p className="mt-2 text-[11px] text-slate-500">Format audio umum, maksimal 15 MB. Suara custom hanya diputar ketika toggle aktif.</p>
-              </section>
+              </section>}
 
-              <section className="rounded-xl border border-violet-400/20 bg-violet-950/10 p-4">
-                <h2 className="text-sm font-semibold">Suara khusus setelah MediaShare</h2>
+              {settingsTab === 'mediaShare' && <section className="rounded-xl border border-violet-400/20 bg-violet-950/10 p-4">
+                <h2 className="text-sm font-semibold">Suara khusus MediaShare</h2>
                 <p className="mt-1 text-xs leading-5 text-slate-400">
-                  Opsional dan terpisah dari alert biasa. Jika diisi, suara ini diputar setelah video MediaShare selesai; jika kosong, pengaturan suara alert biasa tetap digunakan. Tidak digunakan saat JavaScript custom mengelola suara dengan token <code>{'{{sound}}'}</code>.
+                  Opsional dan terpisah dari alert biasa. Jika diisi, suara ini menggantikan suara alert biasa saat MediaShare; jika kosong, suara alert biasa digunakan. Urutannya mengikuti pengaturan di bawah. Tidak digunakan saat JavaScript custom mengelola suara dengan token <code>{'{{sound}}'}</code>.
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <input
@@ -2253,13 +2313,64 @@ export default function SociabuzzPage() {
                     </button>
                   )}
                 </div>
-              </section>
+                <label className="mt-4 flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={config.mediaShareTTS}
+                    onChange={event => setConfig(current => ({ ...current, mediaShareTTS: event.target.checked }))}
+                    className="h-4 w-4 accent-violet-500"
+                  />
+                  Bacakan TTS pada alert MediaShare
+                </label>
+              </section>}
 
-              <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+              {settingsTab === 'mediaShare' && <section className="rounded-xl border border-violet-400/20 bg-violet-950/10 p-4">
+                <h2 className="text-sm font-semibold">Urutan pemutaran MediaShare</h2>
+                <p className="mb-3 mt-1 text-xs leading-5 text-slate-400">
+                  Atur urutan suara notifikasi, TTS, dan video. Gunakan tombol Naik/Turun untuk menyusun prioritas.
+                </p>
+                <ol className="space-y-2">
+                  {config.mediaShareSequence.map((step, index) => (
+                    <li key={step} className="flex items-center justify-between gap-3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2">
+                      <span className="text-sm text-slate-100">{index + 1}. {MEDIA_SHARE_SEQUENCE_LABELS[step]}</span>
+                      <span className="flex gap-2">
+                        <button
+                          type="button"
+                          aria-label={`Naikkan ${MEDIA_SHARE_SEQUENCE_LABELS[step]}`}
+                          disabled={index === 0}
+                          onClick={() => setConfig(current => {
+                            const sequence = [...current.mediaShareSequence];
+                            [sequence[index - 1], sequence[index]] = [sequence[index], sequence[index - 1]];
+                            return { ...current, mediaShareSequence: sequence };
+                          })}
+                          className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                        >
+                          Naik
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Turunkan ${MEDIA_SHARE_SEQUENCE_LABELS[step]}`}
+                          disabled={index === config.mediaShareSequence.length - 1}
+                          onClick={() => setConfig(current => {
+                            const sequence = [...current.mediaShareSequence];
+                            [sequence[index], sequence[index + 1]] = [sequence[index + 1], sequence[index]];
+                            return { ...current, mediaShareSequence: sequence };
+                          })}
+                          className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                        >
+                          Turun
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </section>}
+
+              {settingsTab === 'alert' && <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
                 <div>
                   <h2 className="text-sm font-semibold">Suara TTS donasi</h2>
                   <p className="mt-1 text-xs leading-5 text-slate-400">
-                    TTS dimulai setelah suara donasi selesai. API TTS aplikasi dapat dipakai tanpa login pengguna. ResponsiveVoice memakai API key dan secret server-to-server di environment server, bukan verifikasi URL/site code browser; secret tidak dikirim ke browser.
+                    Pilihan suara ini dipakai oleh Alert Biasa dan MediaShare. API TTS aplikasi dapat dipakai tanpa login pengguna. ResponsiveVoice memakai API key dan secret server-to-server di environment server, bukan verifikasi URL/site code browser; secret tidak dikirim ke browser.
                   </p>
                 </div>
                 <label htmlFor="sociabuzz-tts-search" className="mb-2 mt-4 block text-xs font-semibold">Cari suara berdasarkan nama, bahasa, atau penyedia</label>
@@ -2350,9 +2461,9 @@ export default function SociabuzzPage() {
                 {responsiveVoiceConfigured && responsiveVoices.length === 0 && !loadingTtsVoices && (
                   <p className="mt-2 text-xs text-amber-200">Katalog ResponsiveVoice kosong atau belum berhasil dimuat. Pilihan suara browser tetap tersedia.</p>
                 )}
-              </section>
+              </section>}
 
-              <section className="rounded-xl border border-cyan-400/20 bg-slate-900/70 p-4">
+              {settingsTab === 'alert' && <section className="rounded-xl border border-cyan-400/20 bg-slate-900/70 p-4">
                 <label htmlFor="sociabuzz-default-media" className="mb-2 block text-sm font-semibold">Media default `.custom-media`</label>
                 <p className="mb-3 text-xs leading-5 text-slate-400">
                   Ditampilkan di `.custom-media` hanya jika alert tidak menerima URL MediaShare atau URL media. Ukuran dan posisi mengikuti CSS `.custom-media`. Gunakan URL publik HTTPS langsung ke file, misalnya WebM, MP4, atau gambar.
@@ -2389,9 +2500,9 @@ export default function SociabuzzPage() {
                     style={{ backgroundImage: `url("${config.defaultMediaUrl}")` }}
                   />
                 )}
-              </section>
+              </section>}
 
-              <section className="rounded-xl border border-cyan-400/20 bg-slate-900/70 p-4">
+              {settingsTab === 'alert' && <section className="rounded-xl border border-cyan-400/20 bg-slate-900/70 p-4">
                 <h2 className="text-sm font-semibold">Ukuran `.custom-media` — alert biasa</h2>
                 <p className="mb-3 mt-1 text-xs leading-5 text-slate-400">
                   Berlaku untuk alert tanpa MediaShare. Ukuran ini mengatur lebar dan tinggi slot `.custom-media`.
@@ -2424,9 +2535,9 @@ export default function SociabuzzPage() {
                     />
                   </label>
                 </div>
-              </section>
+              </section>}
 
-              <section className="rounded-xl border border-violet-400/20 bg-slate-900/70 p-4">
+              {settingsTab === 'mediaShare' && <section className="rounded-xl border border-violet-400/20 bg-slate-900/70 p-4">
                 <h2 className="text-sm font-semibold">Ukuran `.custom-media` — MediaShare</h2>
                 <p className="mb-3 mt-1 text-xs leading-5 text-slate-400">
                   Berlaku khusus saat MediaShare diterima. Player mengisi slot ini; jika tinggi lebih besar dari lebar, ukuran otomatis ditukar agar landscape.
@@ -2459,7 +2570,7 @@ export default function SociabuzzPage() {
                     />
                   </label>
                 </div>
-              </section>
+              </section>}
 
               <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
                 <label htmlFor="sociabuzz-token" className="mb-2 block text-sm font-semibold">Webhook token</label>

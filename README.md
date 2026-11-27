@@ -21,8 +21,9 @@ and [TypeScript SDK documentation](https://docs.responsivevoice.org/sdks/typescr
 
 When a SociaBuzz webhook contains a shared YouTube, TikTok, or Instagram URL,
 the player starts automatically inside the existing `.custom-media` slot and
-plays for the donation-funded duration before the notification sound and TTS
-run. The MediaShare slot is normalized to landscape when configured with a
+plays for the donation-funded duration. Its order relative to the notification
+sound and TTS can be changed in the separate MediaShare settings tab. The
+MediaShare slot is normalized to landscape when configured with a
 portrait shape. The player exactly follows the slot's position and
 dimensions, so it does not overlap the content below. The admin settings
 provide separate width and height controls for ordinary alerts and MediaShare;
@@ -32,10 +33,10 @@ YouTube receives its required page referrer, while custom alert JavaScript
 remains sandboxed. Keep one `.custom-media` inside `.cyber-alert`, before
 `.cyber-card`; both `{amount}`-style and `{{amount}}`-style text placeholders
 are supported. Browser autoplay restrictions can still prevent playback with
-audio, in which case the player remains clickable. Direct video and TikTok
-players are explicitly unmuted when playback starts. Instagram controls
-autoplay and audio within its own embed and does not expose the same player
-controls. YouTube links using either
+audio, in which case the player remains clickable. Direct videos start
+unmuted; YouTube and TikTok embeds receive an unmute command once playback
+starts. Instagram controls autoplay and audio within its own embed and does
+not expose the same player controls. YouTube links using either
 the standard `v` query or SociaBuzz's `videoId` query are recognized.
 The SociaBuzz settings panel contains **Test Alert Biasa** and **Test MediaShare**;
 the settings close after sending so each test is shown live by `/sociabuzz`.
@@ -51,11 +52,13 @@ admin panel; those controls override CSS width and height for `.custom-media`.
 When a share URL arrives, the player replaces the default media in that slot.
 The player treats supported YouTube, TikTok, Instagram, and direct video URLs
 found in `shareUrl`, `mediaUrl`, or `soundUrl` as MediaShare URLs. YouTube,
-TikTok, and direct-video players start muted to satisfy browser autoplay rules,
-then unmute after playback starts.
-Playback completes before the donation sound and TTS. An optional MediaShare
-sound can be configured independently in the admin panel; leaving it blank
-uses the regular alert sound.
+TikTok, and direct-video URLs are supported by the MediaShare player.
+An optional MediaShare sound can be configured independently in the admin
+panel; leaving it blank uses the regular alert sound. The MediaShare tab also
+lets admins enable or disable its TTS and freely reorder MediaShare, sound, and
+TTS. Regular alerts continue to play the notification sound before TTS.
+Indonesian Rupiah amounts are displayed with dot thousands separators and
+comma decimals, for example `Rp. 50.000`.
 The default template places the slot above `.cyber-card` inside `.cyber-alert`.
 MediaShare alerts remain visible for the donation-funded playback time, then
 close the player. Direct video, YouTube, and TikTok playback do not loop; when

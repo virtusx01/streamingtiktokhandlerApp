@@ -9,6 +9,15 @@ const DEFAULT_HTML = '<div class="cyber-alert"><div class="custom-media" style="
 const DEFAULT_TTS_VOICE = process.env.RESPONSIVEVOICE_API_KEY?.trim() && process.env.RESPONSIVEVOICE_API_SECRET?.trim()
   ? `responsive:${encodeURIComponent('Indonesian Female')}`
   : 'browser:default';
+const DEFAULT_MEDIA_SHARE_SEQUENCE = ['media', 'sound', 'tts'] as const;
+type MediaShareSequenceStep = typeof DEFAULT_MEDIA_SHARE_SEQUENCE[number];
+
+function isValidMediaShareSequence(value: unknown): value is MediaShareSequenceStep[] {
+  return Array.isArray(value) &&
+    value.length === DEFAULT_MEDIA_SHARE_SEQUENCE.length &&
+    value.every(step => DEFAULT_MEDIA_SHARE_SEQUENCE.includes(step)) &&
+    new Set(value).size === DEFAULT_MEDIA_SHARE_SEQUENCE.length;
+}
 
 function isValidAlertHtml(html: unknown): html is string {
   return typeof html === 'string' &&
@@ -67,6 +76,10 @@ export async function GET() {
     useCustomSound: safeConfig.useCustomSound === true,
     customSoundUrl,
     mediaShareSoundUrl,
+    mediaShareTTS: safeConfig.mediaShareTTS !== false,
+    mediaShareSequence: isValidMediaShareSequence(safeConfig.mediaShareSequence)
+      ? safeConfig.mediaShareSequence
+      : DEFAULT_MEDIA_SHARE_SEQUENCE,
     defaultMediaUrl: isValidDefaultMediaUrl(safeConfig.defaultMediaUrl) ? safeConfig.defaultMediaUrl : '',
     customMediaWidth: Number.isInteger(safeConfig.customMediaWidth) &&
       safeConfig.customMediaWidth >= 120 && safeConfig.customMediaWidth <= 1920
@@ -121,6 +134,8 @@ export async function POST(req: Request) {
       useCustomSound = false,
       customSoundUrl = '',
       mediaShareSoundUrl = '',
+      mediaShareTTS = true,
+      mediaShareSequence = DEFAULT_MEDIA_SHARE_SEQUENCE,
       defaultMediaUrl = '',
       customMediaWidth = 220,
       customMediaHeight = 180,
@@ -148,6 +163,12 @@ export async function POST(req: Request) {
     }
     if (typeof useCustomSound !== 'boolean') {
       return NextResponse.json({ error: 'Pengaturan suara custom tidak valid.' }, { status: 400 });
+    }
+    if (typeof mediaShareTTS !== 'boolean') {
+      return NextResponse.json({ error: 'Pengaturan TTS MediaShare tidak valid.' }, { status: 400 });
+    }
+    if (!isValidMediaShareSequence(mediaShareSequence)) {
+      return NextResponse.json({ error: 'Urutan MediaShare tidak valid.' }, { status: 400 });
     }
     if (
       typeof customSoundUrl !== 'string' ||
@@ -214,6 +235,8 @@ export async function POST(req: Request) {
       useCustomSound,
       customSoundUrl,
       mediaShareSoundUrl,
+      mediaShareTTS,
+      mediaShareSequence,
       defaultMediaUrl,
       customMediaWidth,
       customMediaHeight,

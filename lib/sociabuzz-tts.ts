@@ -41,10 +41,12 @@ function numberToIndonesianWords(value: bigint): string {
 }
 
 function speakableAmount(amount: string): string {
-  const match = /^([A-Z]{3})\s*([0-9][0-9.,]*)$/i.exec(amount.trim());
+  const match = /^((?:[A-Z]{3}|RP\.?))\s*([0-9][0-9.,]*)$/i.exec(amount.trim());
   if (!match) return amount;
 
-  const currency = match[1].toUpperCase();
+  const currency = match[1].toUpperCase().replace(/\.$/, '') === 'RP'
+    ? 'IDR'
+    : match[1].toUpperCase();
   const numericText = match[2];
   const currencyNames: Record<string, { major: string; minor?: string }> = {
     IDR: { major: 'rupiah' },
@@ -59,7 +61,8 @@ function speakableAmount(amount: string): string {
 
   const lastSeparatorIndex = Math.max(numericText.lastIndexOf('.'), numericText.lastIndexOf(','));
   const decimalDigits = lastSeparatorIndex < 0 ? 0 : numericText.length - lastSeparatorIndex - 1;
-  const hasDecimals = currency !== 'IDR' && decimalDigits > 0 && decimalDigits <= 2;
+  const hasDecimals = decimalDigits > 0 && decimalDigits <= 2 &&
+    (currency !== 'IDR' || numericText[lastSeparatorIndex] === ',');
   const majorDigits = hasDecimals
     ? numericText.slice(0, lastSeparatorIndex).replace(/[.,]/g, '')
     : numericText.replace(/[.,]/g, '');
