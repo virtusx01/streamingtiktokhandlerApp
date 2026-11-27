@@ -2169,7 +2169,7 @@ export default function SociabuzzPage() {
                       className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 font-mono text-xs leading-5 text-emerald-100 outline-none focus:border-violet-400"
                     />
                     <p className="mt-2 text-xs leading-5 text-slate-400">
-                        Nominal Rupiah ditampilkan dengan titik pemisah ribuan, misalnya <code>Rp. 50.000</code>; angka desimal memakai koma. Placeholder <code>{'{{amount}}'}</code> tetap tersedia dan payload asli ada di <code>window.sociabuzz.payload</code>.
+                        Nominal memakai kode mata uang dari payload dengan titik pemisah ribuan dan koma desimal, misalnya <code>IDR 50.000</code> atau <code>MYR 12.500</code>. Placeholder <code>{'{{amount}}'}</code> tetap tersedia dan payload asli ada di <code>window.sociabuzz.payload</code>.
                     </p>
                   </div>
 

@@ -57,8 +57,9 @@ An optional MediaShare sound can be configured independently in the admin
 panel; leaving it blank uses the regular alert sound. The MediaShare tab also
 lets admins enable or disable its TTS and freely reorder MediaShare, sound, and
 TTS. Regular alerts continue to play the notification sound before TTS.
-Indonesian Rupiah amounts are displayed with dot thousands separators and
-comma decimals, for example `Rp. 50.000`.
+Donation amounts retain the currency code from the webhook and use dot
+thousands separators with comma decimals, for example `IDR 50.000`, `MYR
+12.500`, or `SGD 5.000.000`.
 The default template places the slot above `.cyber-card` inside `.cyber-alert`.
 MediaShare alerts remain visible for the donation-funded playback time, then
 close the player. Direct video, YouTube, and TikTok playback do not loop; when

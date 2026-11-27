@@ -1,4 +1,4 @@
-function formatRupiahAmount(amount: string): string | null {
+function formatAmountWithSeparators(amount: string): string | null {
   const numericText = amount.replace(/\s/g, '');
   if (!/^[+-]?[\d.,]+$/.test(numericText)) return null;
 
@@ -32,28 +32,29 @@ export function formatSociabuzzAmount(
   fallbackAmount: unknown,
 ): string {
   const amountText = typeof amount === 'string' || typeof amount === 'number' ? String(amount).trim() : '';
-  const currencyText = typeof currency === 'string' ? currency.trim().toUpperCase() : '';
+  const fallbackText = typeof fallbackAmount === 'string' || typeof fallbackAmount === 'number'
+    ? String(fallbackAmount).trim()
+    : '';
 
   if (typeof item === 'string' && item.trim() && typeof quantity !== 'undefined') {
     return `${String(quantity).trim()} ${item.trim()}`.slice(0, 80);
   }
-  const rupiahAmount = amountText.replace(/^(?:IDR|RP\.?)\s*/i, '');
-  const isRupiahCurrency = currencyText.replace(/\.$/, '') === 'IDR' ||
-    currencyText.replace(/\.$/, '') === 'RP';
-  if (amountText && (isRupiahCurrency || /^(?:IDR|RP\.?)/i.test(amountText))) {
-    const formattedAmount = formatRupiahAmount(rupiahAmount);
-    if (formattedAmount) return `Rp. ${formattedAmount}`.slice(0, 80);
-  }
-  if (currencyText && amountText) {
-    const normalizedAmount = amountText.toUpperCase().startsWith(currencyText)
-      ? amountText.slice(currencyText.length).trimStart()
-      : amountText;
-    return `${currencyText}${normalizedAmount}`.slice(0, 80);
-  }
-  if (amountText) return amountText.slice(0, 80);
-  if (typeof fallbackAmount === 'string' || typeof fallbackAmount === 'number') {
-    const fallbackText = String(fallbackAmount).trim();
-    if (fallbackText) return fallbackText.slice(0, 80);
-  }
-  return '0';
+  const value = amountText || fallbackText;
+  if (!value) return '0';
+
+  const explicitCurrency = typeof currency === 'string' ? currency.trim().toUpperCase() : '';
+  const currencyPrefix = /^(?:[A-Z]{3}|RP\.?)\s*/i.exec(value);
+  const rawCurrency = (explicitCurrency || currencyPrefix?.[0].trim() || '').toUpperCase();
+  const normalizedCurrency = rawCurrency.replace(/\.$/, '') === 'RP' ? 'IDR' : rawCurrency;
+  if (!normalizedCurrency) return value.slice(0, 80);
+
+  const prefixedCurrency = currencyPrefix?.[0].trim().replace(/\.$/, '').toUpperCase();
+  const currencyPrefixMatches = currencyPrefix &&
+    (explicitCurrency === '' ||
+      prefixedCurrency === explicitCurrency.replace(/\.$/, '') ||
+      (normalizedCurrency === 'IDR' && prefixedCurrency === 'RP'));
+  const numericAmount = currencyPrefixMatches ? value.slice(currencyPrefix[0].length).trimStart() : value;
+  const formattedAmount = formatAmountWithSeparators(numericAmount);
+  const displayedAmount = formattedAmount || numericAmount;
+  return `${normalizedCurrency} ${displayedAmount}`.slice(0, 80);
 }
