@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Code2, Copy, LoaderCircle, Play, RefreshCw, Save, Settings, Upload, Volume2, VolumeX, X } from 'lucide-react';
 import { Realtime, type InboundMessage } from 'ably';
+import { getMediaShareDurationMs } from '@/lib/sociabuzz-media-duration';
 import { buildSociaBuzzSpeechText, cancelSociaBuzzSpeech, speakSociaBuzzAlert } from '@/lib/sociabuzz-tts';
 
 type AlertConfig = {
@@ -196,13 +197,14 @@ function getSharePlayerEmbedUrl(shareUrl: string, startSeconds = 0, playing = fa
       autoplay: playing ? '1' : '0',
       controls: '1',
       enablejsapi: '1',
-      loop: '0',
+      loop: '1',
       mute: '1',
       playsinline: '1',
       rel: '0',
       origin: window.location.origin,
       widget_referrer: `${window.location.origin}${window.location.pathname}`,
     });
+    params.set('playlist', videoId);
     if (Number.isFinite(startSeconds) && startSeconds > 0) {
       params.set('start', String(Math.floor(startSeconds)));
     }
@@ -215,7 +217,7 @@ function getSharePlayerEmbedUrl(shareUrl: string, startSeconds = 0, playing = fa
     const params = new URLSearchParams({
       autoplay: playing ? '1' : '0',
       force_muted: '0',
-      loop: '0',
+      loop: '1',
       controls: '1',
     });
     return `https://www.tiktok.com/player/v1/${videoId}?${params}`;
@@ -231,12 +233,10 @@ function getSharePlayerEmbedUrl(shareUrl: string, startSeconds = 0, playing = fa
 function SociaBuzzShareEmbed({
   overlay,
   onStarted,
-  onEnded,
   onUnavailable,
 }: {
   overlay: SharePlayerOverlay;
   onStarted: () => void;
-  onEnded: () => void;
   onUnavailable: () => void;
 }) {
   const style = {
@@ -301,8 +301,6 @@ function SociaBuzzShareEmbed({
           'https://www.tiktok.com',
         );
         onStarted();
-      } else if (event.data.type === 'onStateChange' && event.data.value === 0) {
-        onEnded();
       } else if (event.data.type === 'onPlayerError') {
         console.error('[SociaBuzz] TikTok player reported an error:', event.data.errorCode, event.data.errorType);
         onUnavailable();
@@ -310,7 +308,7 @@ function SociaBuzzShareEmbed({
     };
     window.addEventListener('message', handleTikTokPlayerMessage);
     return () => window.removeEventListener('message', handleTikTokPlayerMessage);
-  }, [isTikTokPlayer, onEnded, onStarted, onUnavailable, overlay.playing]);
+  }, [isTikTokPlayer, onStarted, onUnavailable, overlay.playing]);
 
   useEffect(() => {
     if (!isYouTubePlayer || !overlay.playing) return;
@@ -341,8 +339,18 @@ function SociaBuzzShareEmbed({
         );
         onStarted();
       }
-      if (data.event === 'onStateChange' && data.info === 0) onEnded();
-      if (data.event === 'infoDelivery' && data.info?.playerState === 0) onEnded();
+      if ((data.event === 'onStateChange' && data.info === 0) ||
+          (data.event === 'infoDelivery' && data.info?.playerState === 0)) {
+        const player = frameRef.current?.contentWindow;
+        player?.postMessage(
+          JSON.stringify({ event: 'command', func: 'seekTo', args: [0, true] }),
+          'https://www.youtube.com',
+        );
+        player?.postMessage(
+          JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+          'https://www.youtube.com',
+        );
+      }
       if (data.event === 'onError') {
         console.error('[SociaBuzz] YouTube player reported an error:', data.info);
         onUnavailable();
@@ -362,7 +370,7 @@ function SociaBuzzShareEmbed({
       );
     }
     return () => window.removeEventListener('message', handleYouTubePlayerMessage);
-  }, [frameLoadVersion, isYouTubePlayer, onEnded, onStarted, onUnavailable, overlay.playing]);
+  }, [frameLoadVersion, isYouTubePlayer, onStarted, onUnavailable, overlay.playing]);
 
   const directVideoUrl = normalizeDirectVideoUrl(overlay.url);
   if (directVideoUrl) {
@@ -375,12 +383,12 @@ function SociaBuzzShareEmbed({
         muted={false}
         playsInline
         controls
+        loop
         style={{ ...style, objectFit: 'contain' }}
         onPlaying={() => {
           if (videoRef.current) videoRef.current.muted = false;
           onStarted();
         }}
-        onEnded={onEnded}
         onError={onUnavailable}
       />
     );
@@ -767,44 +775,6 @@ function readSociaBuzzOverlayOptions(): SociaBuzzOverlayOptions {
       font: validFont,
     },
   };
-}
-
-function getMediaShareDurationMs(
-  amountText: string,
-  options: SociaBuzzOverlayOptions,
-  fallbackMs: number,
-): number | null {
-  const match = /^\s*((?:[A-Z]{3}|RP\.?)\s*)?([0-9][0-9.,\s]*)/i.exec(amountText);
-  if (!match) return fallbackMs;
-
-  const currency = (match[1] || '').trim().replace(/\.$/, '').toUpperCase();
-  let numeric = match[2].replace(/\s/g, '');
-  const hasIdrCurrency = currency === 'IDR';
-  const lastDot = numeric.lastIndexOf('.');
-  const lastComma = numeric.lastIndexOf(',');
-  const lastSeparator = Math.max(lastDot, lastComma);
-  if (lastSeparator >= 0) {
-    const decimalDigits = numeric.length - lastSeparator - 1;
-    const hasBothSeparators = numeric.includes('.') && numeric.includes(',');
-    const decimalSeparator = hasBothSeparators
-      ? lastDot > lastComma ? '.' : ','
-      : lastComma >= 0 ? ',' : '.';
-    if (decimalDigits > 0 && decimalDigits <= 2 && (!hasIdrCurrency || decimalSeparator === ',')) {
-      const decimal = numeric.slice(lastSeparator + 1);
-      numeric = `${numeric.slice(0, lastSeparator).replace(/[.,]/g, '')}.${decimal}`;
-    } else {
-      numeric = numeric.replace(/[.,]/g, '');
-    }
-  }
-
-  const amount = Number(numeric);
-  if (!Number.isFinite(amount)) return fallbackMs;
-  if (amount < options.mediaShareMinimumAmount) return null;
-  const seconds = Math.min(
-    options.mediaShareMaxSeconds,
-    Math.floor(amount / options.mediaSharePricePerSecond),
-  );
-  return seconds > 0 ? seconds * 1000 : null;
 }
 
 function overlayColor(color: string, alpha: number): string {
@@ -1609,7 +1579,12 @@ export default function SociabuzzPage() {
       const shareCandidate = await shareCandidatePromise;
       const playbackDurationMs = shareCandidate && overlayOptions.mediashareActive &&
         !(nextAlert.isNsfw === true && !overlayOptions.mediashareNSFW)
-        ? getMediaShareDurationMs(nextAlert.amount, overlayOptions, currentConfig.durationMs)
+        ? getMediaShareDurationMs(
+            nextAlert.amount,
+            overlayOptions.mediaSharePricePerSecond,
+            overlayOptions.mediaShareMaxSeconds,
+            overlayOptions.mediaShareMinimumAmount,
+          )
         : null;
       const isMediaShare = Boolean(shareCandidate && playbackDurationMs !== null);
       const playbackSequence = async () => {
@@ -2013,7 +1988,6 @@ export default function SociabuzzPage() {
         <SociaBuzzShareEmbed
           overlay={sharePlayerOverlay}
           onStarted={notifyShareMediaStarted}
-          onEnded={notifyShareMediaEnded}
           onUnavailable={notifyShareMediaEnded}
         />
       )}
@@ -2197,7 +2171,7 @@ export default function SociabuzzPage() {
                       className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 font-mono text-xs leading-5 text-amber-100 outline-none focus:border-violet-400"
                     />
                     <p className="mt-2 text-xs leading-5 text-amber-200/80">
-                      Media share YouTube, TikTok, atau Instagram diputar di slot <code>.custom-media</code> dengan durasi sesuai nominal; urutan MediaShare, suara, dan TTS dapat diatur pada tab MediaShare. Dimensi slot MediaShare otomatis dibuat landscape. Jika tidak ada media share, slot menampilkan URL media default. Posisi dan ukuran slot mengikuti HTML/CSS kustom dan pengaturan ukuran media. Gunakan satu <code>.custom-media</code> di dalam <code>.cyber-alert</code>, sebelum <code>.cyber-card</code>. Placeholder <code>{'{amount}'}</code>, <code>{'{from_text}'}</code>, <code>{'{supporter}'}</code>, dan <code>{'{message}'}</code> maupun format lama dua kurung kurawal tetap didukung. URL payload tersedia di <code>window.sociabuzz.payload</code>. <code>{'{{sound}}'}</code> menjadi URL suara custom jika toggle suara aktif dan file dipilih, atau string kosong jika tidak ada. Saat token ini dipakai, suara diserahkan ke JavaScript agar tidak diputar dua kali. Data <code>window.sociabuzz</code> mencakup <code>amount</code>, <code>supporter</code>, <code>message</code>, <code>shareUrl</code>, <code>overlayOptions</code>, <code>sound</code>, dan <code>payload</code> tanpa field token/kontak. Parameter MediaShare dari query URL dapat mengatur warna, opacity, font, TTS, embed, dan izin konten bertanda NSFW. JavaScript berjalan di iframe sandbox; jalankan hanya kode yang kamu percaya.
+                      Media share YouTube, TikTok, atau Instagram diputar di slot <code>.custom-media</code> dengan durasi dihitung dari nominal dan harga per detik, terpisah dari durasi alert. Video YouTube, TikTok, dan file video langsung diulang jika selesai sebelum durasi MediaShare tercapai. Urutan MediaShare, suara, dan TTS dapat diatur pada tab MediaShare. Dimensi slot MediaShare otomatis dibuat landscape. Jika tidak ada media share, slot menampilkan URL media default. Posisi dan ukuran slot mengikuti HTML/CSS kustom dan pengaturan ukuran media. Gunakan satu <code>.custom-media</code> di dalam <code>.cyber-alert</code>, sebelum <code>.cyber-card</code>. Placeholder <code>{'{amount}'}</code>, <code>{'{from_text}'}</code>, <code>{'{supporter}'}</code>, dan <code>{'{message}'}</code> maupun format lama dua kurung kurawal tetap didukung. URL payload tersedia di <code>window.sociabuzz.payload</code>. <code>{'{{sound}}'}</code> menjadi URL suara custom jika toggle suara aktif dan file dipilih, atau string kosong jika tidak ada. Saat token ini dipakai, suara diserahkan ke JavaScript agar tidak diputar dua kali. Data <code>window.sociabuzz</code> mencakup <code>amount</code>, <code>supporter</code>, <code>message</code>, <code>shareUrl</code>, <code>overlayOptions</code>, <code>sound</code>, dan <code>payload</code> tanpa field token/kontak. Parameter MediaShare dari query URL dapat mengatur warna, opacity, font, TTS, embed, dan izin konten bertanda NSFW. JavaScript berjalan di iframe sandbox; jalankan hanya kode yang kamu percaya.
                     </p>
                   </div>
                 </div>
