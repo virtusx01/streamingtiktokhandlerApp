@@ -88,13 +88,14 @@ donations. `mediashareNSFW=0` blocks media only when the webhook explicitly
 marks that event as NSFW; the overlay does not attempt to classify media
 content.
 
-Share playback uses the screenshot's default pricing rule: 100 minor currency
-units per second, a 300-second maximum, and a 1,000-unit minimum. Values are
-calculated from the donation amount and can be overridden in the overlay URL
-with `mediasharePricePerSecond`, `mediashareMaxSeconds`, and
-`mediashareMinimumAmount`. Amounts are converted to their currency's smallest
-unit before applying the price and minimum (for example, MYR 10 becomes 1,000
-sen; IDR has no fractional unit). Media playback proceeds until the player
+Share playback uses IDR as its base currency: IDR 100 per second, a 300-second
+maximum, and a minimum donation value of IDR 100. Foreign-currency donations
+are converted using the latest available rates from
+[ExchangeRate-API](https://open.er-api.com/), refreshed daily. The overlay URL
+parameters `mediasharePricePerSecond` and `mediashareMinimumAmount` are IDR
+values; `mediashareMaxSeconds` sets the duration cap. If the provider does not
+have a rate for a currency or cannot be reached, MediaShare is skipped and an
+error is shown instead of guessing. Media playback proceeds until the player
 reports natural completion or the allotted duration expires, whichever comes
 first. Its duration and remaining-time bar appear beneath the player.
 

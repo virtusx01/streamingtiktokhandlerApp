@@ -1,15 +1,26 @@
+const AMOUNT_PATTERN = /^\s*((?:[A-Z]{3}|RP\.?|RM)\s*)?([0-9][0-9.,\s]*)/i;
+
+export function getMediaShareCurrencyCode(amountText: string): string | null {
+  const match = AMOUNT_PATTERN.exec(amountText);
+  if (!match) return null;
+  const currency = (match[1] || '').trim().replace(/\.$/, '').toUpperCase();
+  if (currency === 'RP') return 'IDR';
+  if (currency === 'RM') return 'MYR';
+  return currency || 'IDR';
+}
+
 export function getMediaShareDurationMs(
   amountText: string,
-  pricePerSecond: number,
+  pricePerSecondIdr: number,
   maximumSeconds: number,
-  minimumAmount: number,
+  minimumAmountIdr: number,
+  idrPerCurrencyUnit: Record<string, number>,
 ): number | null {
-  const match = /^\s*((?:[A-Z]{3}|RP\.?|RM)\s*)?([0-9][0-9.,\s]*)/i.exec(amountText);
+  const match = AMOUNT_PATTERN.exec(amountText);
   if (!match) return null;
 
-  const currency = (match[1] || '').trim().replace(/\.$/, '').toUpperCase();
   let numeric = match[2].replace(/\s/g, '');
-  const currencyCode = currency === 'RP' ? 'IDR' : currency === 'RM' ? 'MYR' : currency;
+  const currencyCode = getMediaShareCurrencyCode(amountText) || 'IDR';
   const hasIdrCurrency = currencyCode === 'IDR';
   const lastDot = numeric.lastIndexOf('.');
   const lastComma = numeric.lastIndexOf(',');
@@ -30,20 +41,12 @@ export function getMediaShareDurationMs(
 
   const amount = Number(numeric);
   if (!Number.isFinite(amount)) return null;
-  let minorUnitFactor = 1;
-  if (currencyCode) {
-    try {
-      const fractionDigits = new Intl.NumberFormat('en', {
-        style: 'currency',
-        currency: currencyCode,
-      }).resolvedOptions().maximumFractionDigits ?? 0;
-      minorUnitFactor = 10 ** fractionDigits;
-    } catch {
-      minorUnitFactor = 1;
-    }
+  const exchangeRate = idrPerCurrencyUnit[currencyCode];
+  if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) {
+    throw new Error(`Kurs ${currencyCode} tidak tersedia untuk konversi ke IDR.`);
   }
-  const amountInMinorUnits = amount * minorUnitFactor;
-  if (!Number.isFinite(amountInMinorUnits) || amountInMinorUnits < minimumAmount) return null;
-  const seconds = Math.min(maximumSeconds, Math.floor(amountInMinorUnits / pricePerSecond));
+  const amountInIdr = amount * exchangeRate;
+  if (!Number.isFinite(amountInIdr) || amountInIdr < minimumAmountIdr) return null;
+  const seconds = Math.min(maximumSeconds, Math.floor(amountInIdr / pricePerSecondIdr));
   return seconds > 0 ? seconds * 1000 : null;
 }

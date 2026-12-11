@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Code2, Copy, LoaderCircle, Play, RefreshCw, Save, Settings, Upload, Volume2, VolumeX, X } from 'lucide-react';
 import { Realtime, type InboundMessage } from 'ably';
-import { getMediaShareDurationMs } from '@/lib/sociabuzz-media-duration';
+import { getMediaShareCurrencyCode, getMediaShareDurationMs } from '@/lib/sociabuzz-media-duration';
 import { buildSociaBuzzSpeechText, cancelSociaBuzzSpeech, speakSociaBuzzAlert } from '@/lib/sociabuzz-tts';
 
 type AlertConfig = {
@@ -473,6 +473,53 @@ function formatMediaShareTime(milliseconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
+type SociaBuzzIdrRates = Record<string, number>;
+
+let cachedSociaBuzzIdrRates: { rates: SociaBuzzIdrRates; fetchedAt: number } | null = null;
+let sociaBuzzIdrRatesRequest: Promise<SociaBuzzIdrRates> | null = null;
+
+async function loadSociaBuzzIdrRates(): Promise<SociaBuzzIdrRates> {
+  if (cachedSociaBuzzIdrRates && Date.now() - cachedSociaBuzzIdrRates.fetchedAt < 3600000) {
+    return cachedSociaBuzzIdrRates.rates;
+  }
+  if (sociaBuzzIdrRatesRequest) return sociaBuzzIdrRatesRequest;
+
+  const request = (async () => {
+    const response = await fetch('/api/sociabuzz/exchange-rates', { cache: 'no-store' });
+    const payload: unknown = await response.json();
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('Respons kurs mata uang tidak valid.');
+    }
+    const data = payload as Record<string, unknown>;
+    if (!response.ok) {
+      throw new Error(typeof data.error === 'string' ? data.error : 'Kurs mata uang gagal dimuat.');
+    }
+    if (data.baseCurrency !== 'IDR' || !data.rates ||
+        typeof data.rates !== 'object' || Array.isArray(data.rates)) {
+      throw new Error('Respons kurs mata uang tidak lengkap.');
+    }
+
+    const rates: SociaBuzzIdrRates = {};
+    for (const [currency, value] of Object.entries(data.rates)) {
+      if (!/^[A-Z]{3}$/.test(currency) ||
+          typeof value !== 'number' ||
+          !Number.isFinite(value) ||
+          value <= 0) continue;
+      rates[currency] = value;
+    }
+    if (rates.IDR !== 1) throw new Error('Kurs dasar IDR tidak valid.');
+    return rates;
+  })();
+  sociaBuzzIdrRatesRequest = request;
+  try {
+    const rates = await request;
+    cachedSociaBuzzIdrRates = { rates, fetchedAt: Date.now() };
+    return rates;
+  } finally {
+    sociaBuzzIdrRatesRequest = null;
+  }
+}
+
 function getSociaBuzzShareCandidate(value: unknown, eventName?: string): SociaBuzzShareCandidate | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const data = value as Record<string, unknown>;
@@ -778,7 +825,7 @@ const DEFAULT_OVERLAY_OPTIONS: SociaBuzzOverlayOptions = {
   mediashareNSFW: false,
   mediaSharePricePerSecond: 100,
   mediaShareMaxSeconds: 300,
-  mediaShareMinimumAmount: 1000,
+  mediaShareMinimumAmount: 100,
   customized: { name: false, note: false, from: false, font: false },
 };
 
@@ -1657,15 +1704,29 @@ export default function SociabuzzPage() {
         });
       };
       const shareCandidate = await shareCandidatePromise;
-      const playbackDurationMs = shareCandidate && overlayOptions.mediashareActive &&
-        !(nextAlert.isNsfw === true && !overlayOptions.mediashareNSFW)
-        ? getMediaShareDurationMs(
+      const mediaShareAllowed = shareCandidate && overlayOptions.mediashareActive &&
+        !(nextAlert.isNsfw === true && !overlayOptions.mediashareNSFW);
+      let playbackDurationMs: number | null = null;
+      if (mediaShareAllowed && shareCandidate) {
+        try {
+          const currencyCode = getMediaShareCurrencyCode(nextAlert.amount);
+          const exchangeRates = currencyCode && currencyCode !== 'IDR'
+            ? await loadSociaBuzzIdrRates()
+            : { IDR: 1 };
+          playbackDurationMs = getMediaShareDurationMs(
             nextAlert.amount,
             overlayOptions.mediaSharePricePerSecond,
             overlayOptions.mediaShareMaxSeconds,
             overlayOptions.mediaShareMinimumAmount,
-          )
-        : null;
+            exchangeRates,
+          );
+        } catch (currencyError) {
+          soundFailed = true;
+          console.error('[SociaBuzz] MediaShare currency conversion failed:', currencyError);
+          setAudioStatus('error');
+          setAudioStatusMessage('Kurs mata uang gagal dimuat; MediaShare tidak diputar');
+        }
+      }
       const isMediaShare = Boolean(shareCandidate && playbackDurationMs !== null);
       const playbackSequence = async () => {
         if (!isMediaShare || !shareCandidate || playbackDurationMs === null) {
@@ -1680,8 +1741,8 @@ export default function SociabuzzPage() {
           if (step === 'media') await playShareMedia(shareCandidate, playbackDurationMs);
         }
       };
-      if (shareCandidate && overlayOptions.mediashareActive && playbackDurationMs === null) {
-        console.warn('[SociaBuzz] Shared media amount is below its configured minimum; skipping player.');
+      if (mediaShareAllowed && shareCandidate && playbackDurationMs === null && !soundFailed) {
+        console.warn('[SociaBuzz] Shared media IDR amount is below its configured minimum; skipping player.');
       }
       await Promise.all([minimumVisibleTime, playbackSequence()]);
     } catch (queueError) {
@@ -2253,7 +2314,7 @@ export default function SociabuzzPage() {
                       className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 font-mono text-xs leading-5 text-amber-100 outline-none focus:border-violet-400"
                     />
                     <p className="mt-2 text-xs leading-5 text-amber-200/80">
-                      Media share YouTube, TikTok, Instagram, atau file video diputar di slot <code>.custom-media</code> dengan durasi maksimum dihitung dari nominal dan harga per detik, terpisah dari durasi alert. Nominal dikonversi ke unit terkecil mata uang (misalnya MYR 10 menjadi 1.000 sen). Player video dilanjutkan sampai media selesai atau batas durasi tercapai; durasi dan progress bar tampil di bawah player. Urutan MediaShare, suara, dan TTS dapat diatur pada tab MediaShare. Dimensi slot MediaShare otomatis dibuat landscape. Jika tidak ada media share, slot menampilkan URL media default. Posisi dan ukuran slot mengikuti HTML/CSS kustom dan pengaturan ukuran media. Gunakan satu <code>.custom-media</code> di dalam <code>.cyber-alert</code>, sebelum <code>.cyber-card</code>. Placeholder <code>{'{amount}'}</code>, <code>{'{from_text}'}</code>, <code>{'{supporter}'}</code>, dan <code>{'{message}'}</code> maupun format lama dua kurung kurawal tetap didukung. URL payload tersedia di <code>window.sociabuzz.payload</code>. <code>{'{{sound}}'}</code> menjadi URL suara custom jika toggle suara aktif dan file dipilih, atau string kosong jika tidak ada. Saat token ini dipakai, suara diserahkan ke JavaScript agar tidak diputar dua kali. Data <code>window.sociabuzz</code> mencakup <code>amount</code>, <code>supporter</code>, <code>message</code>, <code>shareUrl</code>, <code>overlayOptions</code>, <code>sound</code>, dan <code>payload</code> tanpa field token/kontak. Parameter MediaShare dari query URL dapat mengatur warna, opacity, font, TTS, embed, dan izin konten bertanda NSFW. JavaScript berjalan di iframe sandbox; jalankan hanya kode yang kamu percaya.
+                      Media share YouTube, TikTok, Instagram, atau file video diputar di slot <code>.custom-media</code> dengan durasi maksimum dihitung dari nominal yang dikonversi ke IDR menggunakan kurs harian (patokan default Rp100/detik), terpisah dari durasi alert. Player video dilanjutkan sampai media selesai atau batas durasi tercapai; durasi dan progress bar tampil di bawah player. Urutan MediaShare, suara, dan TTS dapat diatur pada tab MediaShare. Dimensi slot MediaShare otomatis dibuat landscape. Jika tidak ada media share, slot menampilkan URL media default. Posisi dan ukuran slot mengikuti HTML/CSS kustom dan pengaturan ukuran media. Gunakan satu <code>.custom-media</code> di dalam <code>.cyber-alert</code>, sebelum <code>.cyber-card</code>. Placeholder <code>{'{amount}'}</code>, <code>{'{from_text}'}</code>, <code>{'{supporter}'}</code>, dan <code>{'{message}'}</code> maupun format lama dua kurung kurawal tetap didukung. URL payload tersedia di <code>window.sociabuzz.payload</code>. <code>{'{{sound}}'}</code> menjadi URL suara custom jika toggle suara aktif dan file dipilih, atau string kosong jika tidak ada. Saat token ini dipakai, suara diserahkan ke JavaScript agar tidak diputar dua kali. Data <code>window.sociabuzz</code> mencakup <code>amount</code>, <code>supporter</code>, <code>message</code>, <code>shareUrl</code>, <code>overlayOptions</code>, <code>sound</code>, dan <code>payload</code> tanpa field token/kontak. Parameter MediaShare dari query URL dapat mengatur warna, opacity, font, TTS, embed, dan izin konten bertanda NSFW. JavaScript berjalan di iframe sandbox; jalankan hanya kode yang kamu percaya.
                     </p>
                   </div>
                 </div>
