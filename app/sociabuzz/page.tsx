@@ -229,11 +229,13 @@ function getSharePlayerEmbedUrl(shareUrl: string, startSeconds = 0, playing = fa
 
 function SociaBuzzShareEmbed({
   overlay,
+  durationMs,
   remainingMs,
   onStarted,
   onUnavailable,
 }: {
   overlay: SharePlayerOverlay;
+  durationMs: number | null;
   remainingMs: number | null;
   onStarted: () => void;
   onUnavailable: () => void;
@@ -251,14 +253,28 @@ function SociaBuzzShareEmbed({
   const videoRef = useRef<HTMLVideoElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [frameLoadVersion, setFrameLoadVersion] = useState(0);
-  const durationIndicator = overlay.playing && remainingMs !== null ? (
+  const durationIndicator = overlay.playing && durationMs !== null ? (
     <div
       role="status"
       aria-live="off"
-      className="fixed z-50 rounded-md bg-black/80 px-2 py-1 text-xs font-semibold tabular-nums text-white shadow"
-      style={{ left: overlay.left, top: overlay.top + overlay.height + 6 }}
+      className="fixed z-[60] rounded-md border border-white/15 bg-slate-950/95 px-2 py-1.5 text-xs font-semibold text-white shadow-lg"
+      style={{
+        left: overlay.left,
+        top: Math.min(overlay.top + overlay.height + 6, Math.max(8, window.innerHeight - 64)),
+        width: Math.min(overlay.width, 360),
+      }}
     >
-      Sisa MediaShare: {formatMediaShareTime(remainingMs)}
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span>Durasi MediaShare</span>
+        <span className="tabular-nums">{formatMediaShareTime(remainingMs ?? durationMs)}</span>
+      </div>
+      {remainingMs === null && <div className="mb-1 text-[10px] font-normal text-slate-300">Menunggu media diputar</div>}
+      <div className="h-1 overflow-hidden rounded-full bg-white/20">
+        <div
+          className="h-full rounded-full bg-emerald-400 transition-[width] duration-1000"
+          style={{ width: `${remainingMs === null ? 100 : Math.max(0, (remainingMs / durationMs) * 100)}%` }}
+        />
+      </div>
     </div>
   ) : null;
   const isTikTokPlayer = (() => {
@@ -279,13 +295,12 @@ function SociaBuzzShareEmbed({
   useEffect(() => {
     if (videoRef.current) {
       if (!overlay.playing) return;
-      videoRef.current.muted = false;
+      videoRef.current.muted = true;
       videoRef.current.play().catch(error => {
         console.error('[SociaBuzz] Shared video autoplay failed:', error);
-        onUnavailable();
       });
     }
-  }, [onUnavailable, overlay.playing]);
+  }, [overlay.playing]);
 
   useEffect(() => {
     if (!isTikTokPlayer || !overlay.playing) return;
@@ -304,6 +319,7 @@ function SociaBuzzShareEmbed({
 
       if (event.data.type === 'onPlayerReady') {
         const player = frameRef.current?.contentWindow;
+        player?.postMessage({ type: 'mute', 'x-tiktok-player': true }, 'https://www.tiktok.com');
         player?.postMessage({ type: 'play', 'x-tiktok-player': true }, 'https://www.tiktok.com');
       } else if (event.data.type === 'onStateChange' && event.data.value === 1) {
         hasStartedPlayback = true;
@@ -326,6 +342,34 @@ function SociaBuzzShareEmbed({
   useEffect(() => {
     if (!isYouTubePlayer || !overlay.playing) return;
     let hasStartedPlayback = false;
+    let playbackCommandTimer: number | null = null;
+    let playbackCommandTimeout: number | null = null;
+    const targetOrigin = 'https://www.youtube.com';
+    const requestMutedPlayback = () => {
+      const player = frameRef.current?.contentWindow;
+      player?.postMessage(
+        JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }),
+        targetOrigin,
+      );
+      player?.postMessage(
+        JSON.stringify({ event: 'command', func: 'mute', args: [] }),
+        targetOrigin,
+      );
+      player?.postMessage(
+        JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+        targetOrigin,
+      );
+      player?.postMessage(
+        JSON.stringify({ event: 'command', func: 'getPlayerState', args: [] }),
+        targetOrigin,
+      );
+    };
+    const stopPlaybackCommandRetries = () => {
+      if (playbackCommandTimer !== null) {
+        window.clearInterval(playbackCommandTimer);
+        playbackCommandTimer = null;
+      }
+    };
     const handleYouTubePlayerMessage = (event: MessageEvent) => {
       let isYouTubeOrigin = false;
       try {
@@ -348,9 +392,10 @@ function SociaBuzzShareEmbed({
       if ((data.event === 'onStateChange' && data.info === 1) ||
           (data.event === 'infoDelivery' && data.info?.playerState === 1)) {
         hasStartedPlayback = true;
+        stopPlaybackCommandRetries();
         frameRef.current?.contentWindow?.postMessage(
           JSON.stringify({ event: 'command', func: 'unMute', args: [] }),
-          'https://www.youtube.com',
+          targetOrigin,
         );
         onStarted();
       }
@@ -365,18 +410,15 @@ function SociaBuzzShareEmbed({
     };
     window.addEventListener('message', handleYouTubePlayerMessage);
     if (frameLoadVersion > 0) {
-      const player = frameRef.current?.contentWindow;
-      const targetOrigin = 'https://www.youtube.com';
-      player?.postMessage(
-        JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }),
-        targetOrigin,
-      );
-      player?.postMessage(
-        JSON.stringify({ event: 'command', func: 'getPlayerState', args: [] }),
-        targetOrigin,
-      );
+      requestMutedPlayback();
+      playbackCommandTimer = window.setInterval(requestMutedPlayback, 500);
+      playbackCommandTimeout = window.setTimeout(stopPlaybackCommandRetries, 10000);
     }
-    return () => window.removeEventListener('message', handleYouTubePlayerMessage);
+    return () => {
+      window.removeEventListener('message', handleYouTubePlayerMessage);
+      stopPlaybackCommandRetries();
+      if (playbackCommandTimeout !== null) window.clearTimeout(playbackCommandTimeout);
+    };
   }, [frameLoadVersion, isYouTubePlayer, onStarted, onUnavailable, overlay.playing]);
 
   const directVideoUrl = normalizeDirectVideoUrl(overlay.url);
@@ -388,7 +430,7 @@ function SociaBuzzShareEmbed({
           src={directVideoUrl}
           title="Media yang dibagikan"
           autoPlay={overlay.playing}
-          muted={false}
+          muted
           playsInline
           controls
           style={{ ...style, objectFit: 'contain' }}
@@ -559,7 +601,7 @@ const SHARE_MEDIA_BRIDGE = String.raw`(() => {
   };
 
   const getMediaSlot = () => document.querySelector('.custom-media');
-  const applyMediaSlotSize = (slot, mediaShare) => {
+  const applyMediaSlotSize = (slot, mediaShare, reserveDuration = false) => {
     const data = window.sociabuzz || {};
     let width = mediaShare ? data.mediaShareWidth : data.customMediaWidth;
     let height = mediaShare ? data.mediaShareHeight : data.customMediaHeight;
@@ -572,6 +614,7 @@ const SHARE_MEDIA_BRIDGE = String.raw`(() => {
     if (Number.isInteger(height) && height >= 90 && height <= 1080) {
       slot.style.setProperty('height', height + 'px', 'important');
     }
+    if (mediaShare && reserveDuration) slot.style.setProperty('margin-bottom', '64px', 'important');
   };
 
   const setDefaultMedia = () => {
@@ -624,7 +667,7 @@ const SHARE_MEDIA_BRIDGE = String.raw`(() => {
     const syncGeneration = positionSyncGeneration;
     let hasMeasuredLayout = false;
     let hasPublishedAction = false;
-    applyMediaSlotSize(slot, true);
+    applyMediaSlotSize(slot, true, action === 'play');
     const publishPosition = () => {
       if (syncGeneration !== positionSyncGeneration || !slot.isConnected) return;
       const rect = slot.getBoundingClientRect();
@@ -993,6 +1036,7 @@ export default function SociabuzzPage() {
   const [uploadingCustomSound, setUploadingCustomSound] = useState(false);
   const [audioStatus, setAudioStatus] = useState<AudioStatus>('locked');
   const [audioProgress, setAudioProgress] = useState<number | null>(null);
+  const [sharePlaybackDurationMs, setSharePlaybackDurationMs] = useState<number | null>(null);
   const [sharePlaybackRemainingMs, setSharePlaybackRemainingMs] = useState<number | null>(null);
   const [audioStatusMessage, setAudioStatusMessage] = useState('Mencoba mengaktifkan suara otomatis...');
   const [responsiveVoices, setResponsiveVoices] = useState<ResponsiveVoiceOption[]>([]);
@@ -1550,6 +1594,8 @@ export default function SociabuzzPage() {
         candidate: Pick<SociaBuzzShareCandidate, 'shareUrl' | 'startSeconds'>,
         playbackDurationMs: number,
       ) => {
+        setSharePlaybackDurationMs(playbackDurationMs);
+        setSharePlaybackRemainingMs(null);
         const playerMessage = {
           shareUrl: candidate.shareUrl,
           startSeconds: candidate.startSeconds,
@@ -1573,6 +1619,7 @@ export default function SociabuzzPage() {
             if (sharePlaybackEndedRef.current === finish) sharePlaybackEndedRef.current = null;
             if (sharePlaybackReadyRef.current === startPlayerStartupTimeout) sharePlaybackReadyRef.current = null;
             setSharePlayerOverlay(null);
+            setSharePlaybackDurationMs(null);
             setSharePlaybackRemainingMs(null);
             resolve();
           };
@@ -2020,6 +2067,7 @@ export default function SociabuzzPage() {
       {sharePlayerOverlay && visible && (
         <SociaBuzzShareEmbed
           overlay={sharePlayerOverlay}
+          durationMs={sharePlaybackDurationMs}
           remainingMs={sharePlaybackRemainingMs}
           onStarted={notifyShareMediaStarted}
           onUnavailable={notifyShareMediaEnded}
@@ -2205,7 +2253,7 @@ export default function SociabuzzPage() {
                       className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 font-mono text-xs leading-5 text-amber-100 outline-none focus:border-violet-400"
                     />
                     <p className="mt-2 text-xs leading-5 text-amber-200/80">
-                      Media share YouTube, TikTok, Instagram, atau file video diputar di slot <code>.custom-media</code> dengan durasi maksimum dihitung dari nominal dan harga per detik, terpisah dari durasi alert. Player video dilanjutkan sampai media selesai atau batas durasi tercapai; sisa durasi tampil di bawah player. Urutan MediaShare, suara, dan TTS dapat diatur pada tab MediaShare. Dimensi slot MediaShare otomatis dibuat landscape. Jika tidak ada media share, slot menampilkan URL media default. Posisi dan ukuran slot mengikuti HTML/CSS kustom dan pengaturan ukuran media. Gunakan satu <code>.custom-media</code> di dalam <code>.cyber-alert</code>, sebelum <code>.cyber-card</code>. Placeholder <code>{'{amount}'}</code>, <code>{'{from_text}'}</code>, <code>{'{supporter}'}</code>, dan <code>{'{message}'}</code> maupun format lama dua kurung kurawal tetap didukung. URL payload tersedia di <code>window.sociabuzz.payload</code>. <code>{'{{sound}}'}</code> menjadi URL suara custom jika toggle suara aktif dan file dipilih, atau string kosong jika tidak ada. Saat token ini dipakai, suara diserahkan ke JavaScript agar tidak diputar dua kali. Data <code>window.sociabuzz</code> mencakup <code>amount</code>, <code>supporter</code>, <code>message</code>, <code>shareUrl</code>, <code>overlayOptions</code>, <code>sound</code>, dan <code>payload</code> tanpa field token/kontak. Parameter MediaShare dari query URL dapat mengatur warna, opacity, font, TTS, embed, dan izin konten bertanda NSFW. JavaScript berjalan di iframe sandbox; jalankan hanya kode yang kamu percaya.
+                      Media share YouTube, TikTok, Instagram, atau file video diputar di slot <code>.custom-media</code> dengan durasi maksimum dihitung dari nominal dan harga per detik, terpisah dari durasi alert. Nominal dikonversi ke unit terkecil mata uang (misalnya MYR 10 menjadi 1.000 sen). Player video dilanjutkan sampai media selesai atau batas durasi tercapai; durasi dan progress bar tampil di bawah player. Urutan MediaShare, suara, dan TTS dapat diatur pada tab MediaShare. Dimensi slot MediaShare otomatis dibuat landscape. Jika tidak ada media share, slot menampilkan URL media default. Posisi dan ukuran slot mengikuti HTML/CSS kustom dan pengaturan ukuran media. Gunakan satu <code>.custom-media</code> di dalam <code>.cyber-alert</code>, sebelum <code>.cyber-card</code>. Placeholder <code>{'{amount}'}</code>, <code>{'{from_text}'}</code>, <code>{'{supporter}'}</code>, dan <code>{'{message}'}</code> maupun format lama dua kurung kurawal tetap didukung. URL payload tersedia di <code>window.sociabuzz.payload</code>. <code>{'{{sound}}'}</code> menjadi URL suara custom jika toggle suara aktif dan file dipilih, atau string kosong jika tidak ada. Saat token ini dipakai, suara diserahkan ke JavaScript agar tidak diputar dua kali. Data <code>window.sociabuzz</code> mencakup <code>amount</code>, <code>supporter</code>, <code>message</code>, <code>shareUrl</code>, <code>overlayOptions</code>, <code>sound</code>, dan <code>payload</code> tanpa field token/kontak. Parameter MediaShare dari query URL dapat mengatur warna, opacity, font, TTS, embed, dan izin konten bertanda NSFW. JavaScript berjalan di iframe sandbox; jalankan hanya kode yang kamu percaya.
                     </p>
                   </div>
                 </div>

@@ -4,12 +4,13 @@ export function getMediaShareDurationMs(
   maximumSeconds: number,
   minimumAmount: number,
 ): number | null {
-  const match = /^\s*((?:[A-Z]{3}|RP\.?)\s*)?([0-9][0-9.,\s]*)/i.exec(amountText);
+  const match = /^\s*((?:[A-Z]{3}|RP\.?|RM)\s*)?([0-9][0-9.,\s]*)/i.exec(amountText);
   if (!match) return null;
 
   const currency = (match[1] || '').trim().replace(/\.$/, '').toUpperCase();
   let numeric = match[2].replace(/\s/g, '');
-  const hasIdrCurrency = currency === 'IDR';
+  const currencyCode = currency === 'RP' ? 'IDR' : currency === 'RM' ? 'MYR' : currency;
+  const hasIdrCurrency = currencyCode === 'IDR';
   const lastDot = numeric.lastIndexOf('.');
   const lastComma = numeric.lastIndexOf(',');
   const lastSeparator = Math.max(lastDot, lastComma);
@@ -28,7 +29,21 @@ export function getMediaShareDurationMs(
   }
 
   const amount = Number(numeric);
-  if (!Number.isFinite(amount) || amount < minimumAmount) return null;
-  const seconds = Math.min(maximumSeconds, Math.floor(amount / pricePerSecond));
+  if (!Number.isFinite(amount)) return null;
+  let minorUnitFactor = 1;
+  if (currencyCode) {
+    try {
+      const fractionDigits = new Intl.NumberFormat('en', {
+        style: 'currency',
+        currency: currencyCode,
+      }).resolvedOptions().maximumFractionDigits ?? 0;
+      minorUnitFactor = 10 ** fractionDigits;
+    } catch {
+      minorUnitFactor = 1;
+    }
+  }
+  const amountInMinorUnits = amount * minorUnitFactor;
+  if (!Number.isFinite(amountInMinorUnits) || amountInMinorUnits < minimumAmount) return null;
+  const seconds = Math.min(maximumSeconds, Math.floor(amountInMinorUnits / pricePerSecond));
   return seconds > 0 ? seconds * 1000 : null;
 }

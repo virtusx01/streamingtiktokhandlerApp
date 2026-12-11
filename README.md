@@ -88,14 +88,15 @@ donations. `mediashareNSFW=0` blocks media only when the webhook explicitly
 marks that event as NSFW; the overlay does not attempt to classify media
 content.
 
-Share playback uses the screenshot's default pricing rule: 100 currency units
-per second, a 300-second maximum, and a 1,000-unit minimum. Values are
+Share playback uses the screenshot's default pricing rule: 100 minor currency
+units per second, a 300-second maximum, and a 1,000-unit minimum. Values are
 calculated from the donation amount and can be overridden in the overlay URL
 with `mediasharePricePerSecond`, `mediashareMaxSeconds`, and
-`mediashareMinimumAmount`. These values must use the same currency unit as the
-donation amount. Media playback proceeds until the player reports natural
-completion or the allotted duration expires, whichever comes first. The
-remaining allotted time is displayed beneath the player while it is playing.
+`mediashareMinimumAmount`. Amounts are converted to their currency's smallest
+unit before applying the price and minimum (for example, MYR 10 becomes 1,000
+sen; IDR has no fractional unit). Media playback proceeds until the player
+reports natural completion or the allotted duration expires, whichever comes
+first. Its duration and remaining-time bar appear beneath the player.
 
 ## Render TikTok Listener with Local USB ADB
 
