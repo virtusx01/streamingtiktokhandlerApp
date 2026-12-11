@@ -93,7 +93,9 @@ per second, a 300-second maximum, and a 1,000-unit minimum. Values are
 calculated from the donation amount and can be overridden in the overlay URL
 with `mediasharePricePerSecond`, `mediashareMaxSeconds`, and
 `mediashareMinimumAmount`. These values must use the same currency unit as the
-donation amount.
+donation amount. Media playback proceeds until the player reports natural
+completion or the allotted duration expires, whichever comes first. The
+remaining allotted time is displayed beneath the player while it is playing.
 
 ## Render TikTok Listener with Local USB ADB
 
