@@ -197,7 +197,6 @@ function getSharePlayerEmbedUrl(shareUrl: string, startSeconds = 0, playing = fa
       autoplay: playing ? '1' : '0',
       controls: '1',
       enablejsapi: '1',
-      mute: '1',
       playsinline: '1',
       rel: '0',
       origin: window.location.origin,
@@ -253,28 +252,28 @@ function SociaBuzzShareEmbed({
   const videoRef = useRef<HTMLVideoElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [frameLoadVersion, setFrameLoadVersion] = useState(0);
+  const playbackProgress = remainingMs === null || durationMs === null
+    ? 0
+    : Math.min(100, Math.max(0, ((durationMs - remainingMs) / durationMs) * 100));
   const durationIndicator = overlay.playing && durationMs !== null ? (
     <div
-      role="status"
-      aria-live="off"
-      className="fixed z-[60] rounded-md border border-white/15 bg-slate-950/95 px-2 py-1.5 text-xs font-semibold text-white shadow-lg"
+      role="progressbar"
+      aria-label="Durasi MediaShare"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(playbackProgress)}
+      aria-valuetext={formatMediaShareTime(remainingMs ?? durationMs)}
+      className="fixed z-[60] h-[3px] overflow-hidden bg-white/30"
       style={{
         left: overlay.left,
-        top: Math.min(overlay.top + overlay.height + 6, Math.max(8, window.innerHeight - 64)),
-        width: Math.min(overlay.width, 360),
+        top: Math.min(overlay.top + overlay.height + 2, Math.max(4, window.innerHeight - 6)),
+        width: overlay.width,
       }}
     >
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <span>Durasi MediaShare</span>
-        <span className="tabular-nums">{formatMediaShareTime(remainingMs ?? durationMs)}</span>
-      </div>
-      {remainingMs === null && <div className="mb-1 text-[10px] font-normal text-slate-300">Menunggu media diputar</div>}
-      <div className="h-1 overflow-hidden rounded-full bg-white/20">
-        <div
-          className="h-full rounded-full bg-emerald-400 transition-[width] duration-1000"
-          style={{ width: `${remainingMs === null ? 100 : Math.max(0, (remainingMs / durationMs) * 100)}%` }}
-        />
-      </div>
+      <div
+        className="h-full bg-red-600 transition-[width] duration-1000"
+        style={{ width: `${playbackProgress}%` }}
+      />
     </div>
   ) : null;
   const isTikTokPlayer = (() => {
@@ -345,14 +344,10 @@ function SociaBuzzShareEmbed({
     let playbackCommandTimer: number | null = null;
     let playbackCommandTimeout: number | null = null;
     const targetOrigin = 'https://www.youtube.com';
-    const requestMutedPlayback = () => {
+    const requestPlayback = () => {
       const player = frameRef.current?.contentWindow;
       player?.postMessage(
         JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }),
-        targetOrigin,
-      );
-      player?.postMessage(
-        JSON.stringify({ event: 'command', func: 'mute', args: [] }),
         targetOrigin,
       );
       player?.postMessage(
@@ -410,8 +405,8 @@ function SociaBuzzShareEmbed({
     };
     window.addEventListener('message', handleYouTubePlayerMessage);
     if (frameLoadVersion > 0) {
-      requestMutedPlayback();
-      playbackCommandTimer = window.setInterval(requestMutedPlayback, 500);
+      requestPlayback();
+      playbackCommandTimer = window.setInterval(requestPlayback, 500);
       playbackCommandTimeout = window.setTimeout(stopPlaybackCommandRetries, 10000);
     }
     return () => {
@@ -661,7 +656,7 @@ const SHARE_MEDIA_BRIDGE = String.raw`(() => {
     if (Number.isInteger(height) && height >= 90 && height <= 1080) {
       slot.style.setProperty('height', height + 'px', 'important');
     }
-    if (mediaShare && reserveDuration) slot.style.setProperty('margin-bottom', '64px', 'important');
+    if (mediaShare && reserveDuration) slot.style.setProperty('margin-bottom', '8px', 'important');
   };
 
   const setDefaultMedia = () => {

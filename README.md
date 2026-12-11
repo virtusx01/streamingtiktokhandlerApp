@@ -97,7 +97,9 @@ values; `mediashareMaxSeconds` sets the duration cap. If the provider does not
 have a rate for a currency or cannot be reached, MediaShare is skipped and an
 error is shown instead of guessing. Media playback proceeds until the player
 reports natural completion or the allotted duration expires, whichever comes
-first. Its duration and remaining-time bar appear beneath the player.
+first. A slim progress line appears beneath the player. YouTube playback is
+not forced to mute; browsers may still require a user gesture before allowing
+autoplay with sound.
 
 ## Render TikTok Listener with Local USB ADB
 
