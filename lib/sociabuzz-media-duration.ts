@@ -10,18 +10,11 @@ export function getMediaShareCurrencyCode(amountText: string): string | null {
   return currency || 'IDR';
 }
 
-export function getMediaShareDurationMs(
-  amountText: string,
-  pricePerSecondIdr: number,
-  maximumSeconds: number,
-  minimumAmountIdr: number,
-  idrPerCurrencyUnit: Record<string, number>,
-): number | null {
+function parseMediaShareAmount(amountText: string): { amount: number; currencyCode: string } | null {
   const match = AMOUNT_PATTERN.exec(amountText);
   if (!match) return null;
 
   let numeric = match[2].replace(/\s/g, '');
-  const currencyCode = getMediaShareCurrencyCode(amountText) || 'IDR';
   const lastDot = numeric.lastIndexOf('.');
   const lastComma = numeric.lastIndexOf(',');
   const lastSeparator = Math.max(lastDot, lastComma);
@@ -37,6 +30,30 @@ export function getMediaShareDurationMs(
 
   const amount = Number(numeric);
   if (!Number.isFinite(amount)) return null;
+  return { amount, currencyCode: getMediaShareCurrencyCode(amountText) || 'IDR' };
+}
+
+export function normalizeMediaShareAmountForMatch(amountText: string): string {
+  const parsed = parseMediaShareAmount(amountText);
+  return !parsed || parsed.amount === 0 ? '' : String(parsed.amount);
+}
+
+export function mediaShareAmountsMatch(firstAmount: string, secondAmount: string): boolean {
+  const first = normalizeMediaShareAmountForMatch(firstAmount);
+  const second = normalizeMediaShareAmountForMatch(secondAmount);
+  return !first || !second || first === second;
+}
+
+export function getMediaShareDurationMs(
+  amountText: string,
+  pricePerSecondIdr: number,
+  maximumSeconds: number,
+  minimumAmountIdr: number,
+  idrPerCurrencyUnit: Record<string, number>,
+): number | null {
+  const parsed = parseMediaShareAmount(amountText);
+  if (!parsed) return null;
+  const { amount, currencyCode } = parsed;
   const exchangeRate = idrPerCurrencyUnit[currencyCode];
   if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) {
     throw new Error(`Kurs ${currencyCode} tidak tersedia untuk konversi ke IDR.`);

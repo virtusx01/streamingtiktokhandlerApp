@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Code2, Copy, LoaderCircle, Play, RefreshCw, Save, Settings, Upload, Volume2, VolumeX, X } from 'lucide-react';
 import { Realtime, type InboundMessage } from 'ably';
-import { getMediaShareCurrencyCode, getMediaShareDurationMs } from '@/lib/sociabuzz-media-duration';
+import {
+  getMediaShareCurrencyCode,
+  getMediaShareDurationMs,
+  mediaShareAmountsMatch,
+} from '@/lib/sociabuzz-media-duration';
 import { buildSociaBuzzSpeechText, cancelSociaBuzzSpeech, speakSociaBuzzAlert } from '@/lib/sociabuzz-tts';
 
 type AlertConfig = {
@@ -546,15 +550,9 @@ function getSociaBuzzShareCandidate(value: unknown, eventName?: string): SociaBu
   };
 }
 
-function comparableSociaBuzzAmount(amount: string): string {
-  return amount.replace(/\D/g, '');
-}
-
 function matchesSociaBuzzShareToAlert(candidate: SociaBuzzShareCandidate, alert: AlertData): boolean {
   if (Date.now() - candidate.receivedAt > 15000) return false;
-  const candidateAmount = comparableSociaBuzzAmount(candidate.amount);
-  const alertAmount = comparableSociaBuzzAmount(alert.amount);
-  return !candidateAmount || !alertAmount || candidateAmount === alertAmount;
+  return mediaShareAmountsMatch(candidate.amount, alert.amount);
 }
 
 function readSociaBuzzMediaShareProfileId(): string {
@@ -1475,7 +1473,7 @@ export default function SociabuzzPage() {
       ? normalizeSupportedShareUrl(initialShareUrl)
       : null;
     const shareCandidatePromise = normalizedInitialShareUrl
-      ? Promise.resolve({ shareUrl: normalizedInitialShareUrl, startSeconds: 0 })
+      ? Promise.resolve({ shareUrl: normalizedInitialShareUrl, startSeconds: 0, amount: nextAlert.amount })
       : overlayOptions.mediashareActive
         ? waitForSociaBuzzShare(nextAlert)
         : Promise.resolve(null);
@@ -1703,19 +1701,27 @@ export default function SociabuzzPage() {
         !(nextAlert.isNsfw === true && !overlayOptions.mediashareNSFW);
       let playbackDurationMs: number | null = null;
       if (mediaShareAllowed && shareCandidate) {
-        try {
-          const currencyCode = getMediaShareCurrencyCode(nextAlert.amount);
-          const exchangeRates = currencyCode && currencyCode !== 'IDR'
-            ? await loadSociaBuzzIdrRates()
-            : { IDR: 1 };
-          playbackDurationMs = getMediaShareDurationMs(
-            nextAlert.amount,
-            overlayOptions.mediaSharePricePerSecond,
-            overlayOptions.mediaShareMaxSeconds,
-            overlayOptions.mediaShareMinimumAmount,
-            exchangeRates,
-          );
-        } catch (currencyError) {
+        let currencyError: unknown;
+        const amounts = [...new Set([nextAlert.amount, shareCandidate.amount].filter(Boolean))];
+        for (const amount of amounts) {
+          try {
+            const currencyCode = getMediaShareCurrencyCode(amount);
+            const exchangeRates = currencyCode && currencyCode !== 'IDR'
+              ? await loadSociaBuzzIdrRates()
+              : { IDR: 1 };
+            playbackDurationMs = getMediaShareDurationMs(
+              amount,
+              overlayOptions.mediaSharePricePerSecond,
+              overlayOptions.mediaShareMaxSeconds,
+              overlayOptions.mediaShareMinimumAmount,
+              exchangeRates,
+            );
+            if (playbackDurationMs !== null) break;
+          } catch (error) {
+            currencyError = error;
+          }
+        }
+        if (playbackDurationMs === null && currencyError) {
           soundFailed = true;
           console.error('[SociaBuzz] MediaShare currency conversion failed:', currencyError);
           setAudioStatus('error');
@@ -1737,7 +1743,11 @@ export default function SociabuzzPage() {
         }
       };
       if (mediaShareAllowed && shareCandidate && playbackDurationMs === null && !soundFailed) {
-        console.warn('[SociaBuzz] Shared media IDR amount is below its configured minimum; skipping player.');
+        console.warn('[SociaBuzz] MediaShare amount could not be calculated; skipping player.', {
+          alertAmount: nextAlert.amount,
+          shareAmount: shareCandidate.amount,
+          minimumAmountIdr: overlayOptions.mediaShareMinimumAmount,
+        });
       }
       await Promise.all([minimumVisibleTime, playbackSequence()]);
     } catch (queueError) {
