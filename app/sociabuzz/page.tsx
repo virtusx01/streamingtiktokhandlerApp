@@ -266,7 +266,7 @@ function SociaBuzzShareEmbed({
       className="fixed z-[60] h-[3px] overflow-hidden bg-white/30"
       style={{
         left: overlay.left,
-        top: Math.min(overlay.top + overlay.height + 2, Math.max(4, window.innerHeight - 6)),
+        top: overlay.top + overlay.height + 2,
         width: overlay.width,
       }}
     >

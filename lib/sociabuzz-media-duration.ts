@@ -3,7 +3,8 @@ const AMOUNT_PATTERN = /^\s*((?:[A-Z]{3}|RP\.?|RM)\s*)?([0-9][0-9.,\s]*)/i;
 export function getMediaShareCurrencyCode(amountText: string): string | null {
   const match = AMOUNT_PATTERN.exec(amountText);
   if (!match) return null;
-  const currency = (match[1] || '').trim().replace(/\.$/, '').toUpperCase();
+  const suffixMatch = /(?:^|\s)((?:[A-Z]{3}|RP\.?|RM))\s*$/i.exec(amountText);
+  const currency = (match[1] || suffixMatch?.[1] || '').trim().replace(/\.$/, '').toUpperCase();
   if (currency === 'RP') return 'IDR';
   if (currency === 'RM') return 'MYR';
   return currency || 'IDR';
