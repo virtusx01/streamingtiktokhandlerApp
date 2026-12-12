@@ -22,17 +22,12 @@ export function getMediaShareDurationMs(
 
   let numeric = match[2].replace(/\s/g, '');
   const currencyCode = getMediaShareCurrencyCode(amountText) || 'IDR';
-  const hasIdrCurrency = currencyCode === 'IDR';
   const lastDot = numeric.lastIndexOf('.');
   const lastComma = numeric.lastIndexOf(',');
   const lastSeparator = Math.max(lastDot, lastComma);
   if (lastSeparator >= 0) {
     const decimalDigits = numeric.length - lastSeparator - 1;
-    const hasBothSeparators = numeric.includes('.') && numeric.includes(',');
-    const decimalSeparator = hasBothSeparators
-      ? lastDot > lastComma ? '.' : ','
-      : lastComma >= 0 ? ',' : '.';
-    if (decimalDigits > 0 && decimalDigits <= 2 && (!hasIdrCurrency || decimalSeparator === ',')) {
+    if (decimalDigits > 0 && decimalDigits <= 2) {
       const decimal = numeric.slice(lastSeparator + 1);
       numeric = `${numeric.slice(0, lastSeparator).replace(/[.,]/g, '')}.${decimal}`;
     } else {
